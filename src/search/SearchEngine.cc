@@ -55,6 +55,18 @@ constexpr const char* sz_nodeSaltLakesDef = "wr[natural=water][water=lake][salt=
 // name, but not such as big as a whole country.
 constexpr const char* sz_regionsTags = "[boundary=administrative][admin_level=4]";
 
+// Overpass query for getting detailed information about museums and hotels in a city
+constexpr const char* sz_detailsQuery = 
+    "[out:json][timeout:90];"
+    "relation({0});"
+    "way(r);"
+    "node(w);"
+    "("
+    "  node(around:10000)[tourism=hotel];"
+    "  node(around:10000)[tourism=museum];"
+    ");"
+    "out body;";
+
 // Converts Nominatim relation info to a GeoProtoPlace object
 GeoProtoPlace toGeoProtoPlace(const nominatim::RelationInfo& info)
 {
@@ -64,6 +76,57 @@ GeoProtoPlace toGeoProtoPlace(const nominatim::RelationInfo& info)
    location.mutable_center()->set_latitude(info.latitude);
    location.mutable_center()->set_longitude(info.longitude);
    return location;
+}
+
+// Adds detailed information (museums and hotels) to a place
+void addDetailedInformation(GeoProtoPlace& place, overpass::OsmId relationId, WebClient& overpassApiClient)
+{
+    // Формируем Overpass запрос для получения детальной информации
+    const std::string request = std::format(sz_detailsQuery, relationId);
+    
+    try {
+        const std::string response = overpassApiClient.Post(request);
+        const auto details = overpass::ExtractElements(response);
+        
+        for (const auto& element : details) {
+            // Проверяем, что это node и имеет нужный тег tourism
+            if (element.type == overpass::ElementType::NODE) {
+                auto tourism_it = element.tags.find("tourism");
+                if (tourism_it != element.tags.end() && 
+                    (tourism_it->second == "museum" || tourism_it->second == "hotel")) {
+                    
+                    // Создаем feature
+                    auto* feature = place.add_features();
+                    
+                    // Добавляем тег tourism (обязательный)
+                    (*feature->mutable_tags())["tourism"] = tourism_it->second;
+                    
+                    // Добавляем тег name, если он есть
+                    auto name_it = element.tags.find("name");
+                    if (name_it != element.tags.end() && !name_it->second.empty()) {
+                        (*feature->mutable_tags())["name"] = name_it->second;
+                    }
+                    
+                    // Добавляем тег name:en, если он есть
+                    auto name_en_it = element.tags.find("name:en");
+                    if (name_en_it != element.tags.end() && !name_en_it->second.empty()) {
+                        (*feature->mutable_tags())["name:en"] = name_en_it->second;
+                    }
+                    
+                    // Устанавливаем координаты
+                    feature->mutable_coordinates()->set_latitude(element.lat);
+                    feature->mutable_coordinates()->set_longitude(element.lon);
+                }
+            }
+        }
+        
+        LOG(INFO) << std::format("Added {} features for city with relation id {}", 
+                                place.features_size(), relationId);
+                                
+    } catch (const std::exception& e) {
+        LOG(ERROR) << std::format("Failed to get detailed information for relation {}: {}", 
+                                 relationId, e.what());
+    }
 }
 
 // Finds cities using Overpass and Nominatim APIs based on relation IDs
@@ -89,7 +152,8 @@ GeoProtoPlaces findCities(const overpass::OsmIds& relationIds, nominatim::Match 
       GeoProtoPlace city = toGeoProtoPlace(i);
       if (includeDetails)
       {
-         // TODO
+         // Добавляем детальную информацию о музеях и отелях
+         addDetailedInformation(city, i.relationId, overpassApiClient);
       }
       result.emplace_back(std::move(city));
    }
