@@ -86,11 +86,13 @@ void addDetailedInformation(GeoProtoPlace& place, overpass::OsmId relationId, We
     
     try {
         const std::string response = overpassApiClient.Post(request);
-        const auto details = overpass::ExtractElements(response);
         
-        for (const auto& element : details) {
+        // Используем существующую функцию для парсинга Overpass ответа
+        const auto elements = overpass::ParseOverpassResponse(response);
+        
+        for (const auto& element : elements) {
             // Проверяем, что это node и имеет нужный тег tourism
-            if (element.type == overpass::ElementType::NODE) {
+            if (element.type == "node") {
                 auto tourism_it = element.tags.find("tourism");
                 if (tourism_it != element.tags.end() && 
                     (tourism_it->second == "museum" || tourism_it->second == "hotel")) {
@@ -113,9 +115,9 @@ void addDetailedInformation(GeoProtoPlace& place, overpass::OsmId relationId, We
                         (*feature->mutable_tags())["name:en"] = name_en_it->second;
                     }
                     
-                    // Устанавливаем координаты
-                    feature->mutable_coordinates()->set_latitude(element.lat);
-                    feature->mutable_coordinates()->set_longitude(element.lon);
+                    // Устанавливаем координаты через position (согласно proto)
+                    feature->mutable_position()->set_latitude(element.lat);
+                    feature->mutable_position()->set_longitude(element.lon);
                 }
             }
         }
@@ -153,7 +155,7 @@ GeoProtoPlaces findCities(const overpass::OsmIds& relationIds, nominatim::Match 
       if (includeDetails)
       {
          // Добавляем детальную информацию о музеях и отелях
-         addDetailedInformation(city, i.relationId, overpassApiClient);
+         addDetailedInformation(city, i.osmId, overpassApiClient);
       }
       result.emplace_back(std::move(city));
    }
